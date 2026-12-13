@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>聚類實驗室｜k-means、DBSCAN、階層聚類</title>
+<style>
+:root{--bg:#12101c;--card:#1d1a2e;--ink:#f1efff;--mut:#aaa6c9;--acc:#b388ff;--line:#3a3560}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+header{padding:20px 16px 6px;max-width:1080px;margin:auto}h1{margin:0 0 6px;font-size:1.55rem}.sub{color:var(--mut);margin:0}
+main{max-width:1080px;margin:auto;padding:14px 16px 30px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}label{color:var(--mut);font-size:.92rem}
+button,select{font:inherit}button{background:#2a2547;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:8px 13px;cursor:pointer}
+button:hover,button.on{background:var(--acc);color:#1d1033;border-color:var(--acc);font-weight:700}
+select{background:#2a2547;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px}
+input[type=range]{accent-color:var(--acc);min-width:120px}
+#board{width:100%;max-width:640px;aspect-ratio:1;display:block;margin:auto;background:#0b0916;border:1px solid var(--line);border-radius:12px;touch-action:none;cursor:crosshair}
+#chart,#dendro{width:100%;background:#0b0916;border:1px solid var(--line);border-radius:10px}
+#chart{height:200px}#dendro{height:300px}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}.stat{background:#141126;border:1px solid var(--line);border-radius:10px;padding:9px}.stat b{display:block;font-size:1.12rem;color:var(--acc)}.stat span{color:var(--mut);font-size:.85rem}
+.hidden{display:none}footer{color:var(--mut);font-size:.88rem;border-top:1px solid var(--line);padding-top:12px}
+@media(min-width:760px){.stats{grid-template-columns:repeat(4,1fr)}h1{font-size:2rem}}
+</style>
+</head>
+<body>
+<header>
+<h1>🧩 聚類實驗室：k-means、DBSCAN、階層聚類</h1>
+<p class="sub">三種經典無監督聚類演算法，全部真的逐步執行：Lloyd 迭代、密度擴張、凝聚式合併與樹狀圖。點按畫布可自己加點。</p>
+</header>
+<main>
+<section class="card">
+<div class="row" id="modeRow" aria-label="選擇演算法"></div>
+<div class="row" id="dsRow" aria-label="選擇資料集"></div>
+<div class="row">
+<label>點數 <input type="range" id="rngN" min="30" max="400" step="10" value="180"> <strong id="vN">180</strong></label>
+<button id="btnRegen">🎲 重新產生資料</button>
+<button id="btnClear">🗑 清除所有點</button>
+</div>
+<canvas id="board" width="720" height="720"></canvas>
+<p class="sub" id="hint">點按／拖曳畫布加入資料點（加入後目前演算法會重置）。</p>
+<div class="stats">
+<div class="stat"><b id="stN">–</b><span>資料點數</span></div>
+<div class="stat"><b id="stClusters">–</b><span>目前群數</span></div>
+<div class="stat"><b id="stMetric">–</b><span id="stMetricLabel">指標</span></div>
+<div class="stat"><b id="stStep">–</b><span>進度</span></div>
+</div>
+</section>
+
+<section class="card" id="panel-kmeans">
+<h2>🎯 k-means（Lloyd 演算法）</h2>
+<div class="row">
+<label>k <input type="range" id="rngK" min="1" max="10" value="3"> <strong id="vK">3</strong></label>
+<label>初始化 <select id="selInit"><option value="kmeans++" selected>k-means++</option><option value="random">隨機選點</option></select></label>
+</div>
+<div class="row">
+<button id="btnKmReset">↺ 重新初始化中心</button>
+<button id="btnKmStep">⏭ 迭代一步</button>
+<button id="btnKmPlay">▶ 播放</button>
+<button id="btnKmRun">⏩ 跑到收斂</button>
+<button id="btnElbow">📐 計算 Elbow（k=1..8）</button>
+</div>
+<canvas id="chart" width="960" height="400"></canvas>
+<p class="sub">上圖：左半為每次迭代的 inertia（群內平方距離總和，必單調下降）；按「計算 Elbow」後右半顯示不同 k 的 inertia，找曲線「手肘」估計合適 k。✕ 為群中心。注意 k-means 假設球形群，對月亮／圓環形資料會切錯——換到 DBSCAN 試試。</p>
+</section>
+
+<section class="card hidden" id="panel-dbscan">
+<h2>🌌 DBSCAN（密度聚類）</h2>
+<div class="row">
+<label>eps（鄰域半徑）<input type="range" id="rngEps" min="0.04" max="0.60" step="0.01" value="0.22"> <strong id="vEps">0.22</strong></label>
+<label>minPts <input type="range" id="rngMinPts" min="2" max="15" value="5"> <strong id="vMinPts">5</strong></label>
+</div>
+<div class="row">
+<button id="btnDbRun">▶ 執行 DBSCAN</button>
+<button id="btnDbStep">⏭ 逐步揭露</button>
+<button id="btnDbPlay">▶ 播放擴張</button>
+</div>
+<p class="sub">實心點＝核心點（eps 內至少 minPts 個點，含自己）、空心圈＝邊界點（在核心點鄰域內但自己不夠密）、灰色 ✕＝噪聲點。DBSCAN 不必先指定群數，能抓任意形狀，但對密度差異大的資料敏感；eps 太小全變噪聲、太大全部併成一群。</p>
+</section>
+
+<section class="card hidden" id="panel-hier">
+<h2>🌳 階層聚類（凝聚式）與樹狀圖</h2>
+<div class="row">
+<label>連結法 <select id="selLink"><option value="ward" selected>Ward（最小變異增量）</option><option value="average">Average（平均距離）</option><option value="complete">Complete（最遠距離）</option><option value="single">Single（最近距離）</option></select></label>
+<button id="btnHierRun">🌳 重新計算合併</button>
+<button id="btnHierPlay">▶ 播放合併過程</button>
+</div>
+<div class="row">
+<label>切割高度 <input type="range" id="rngCut" min="0" max="100" value="40"> <strong id="vCut">–</strong></label>
+<label>合併步 <input type="range" id="rngMerge" min="0" max="55" value="0"> <strong id="vMerge">0</strong></label>
+</div>
+<canvas id="dendro" width="960" height="600"></canvas>
+<p class="sub">樹狀圖（dendrogram）每條橫線是一次合併，高度＝合併距離；拖「切割高度」在該高度切一刀，得到對應群數（散佈圖同步上色）。玩具規模：階層聚類為 O(n³)，故取均勻抽樣的最多 56 個點計算，散佈圖其餘點以最近抽樣點的群上色。Single linkage 容易「鏈狀」串連、Ward 偏好大小相近的球形群。</p>
+</section>
+
+<footer>免責聲明：本頁為教育／示範用途的玩具實作，資料為合成點集、計算皆在本機瀏覽器完成；演算法與真實函式庫（scikit-learn 等）概念一致但規模與細節簡化，不應直接用於真實分析決策。</footer>
+</main>
+<script>
+'use strict';
+function mulberry32(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+function randn(rng){let u=0,v=0;while(u===0)u=rng();while(v===0)v=rng();return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v);}
+var COLORS=['#ff6b6b','#4dabff','#ffd43b','#69db7c','#b388ff','#ffa94d','#3bc9db','#f783ac','#a9e34b','#e599f7'];
+var DOMAIN=1.3;
+
+/* ---------- 資料集 ---------- */
+function generateDataset(name,n,seed){
+  n=n||180;var rng=mulberry32(seed==null?42:seed),pts=[];
+  // 月亮/圓環的角度採分層抽樣（等角間隔加抖動），避免隨機大缺口讓密度聚類無故碎裂
+  var moonIdx=[0,0],ringIdx=[0,0];
+  var moonTotal=[Math.ceil(n/2),Math.floor(n/2)],ringTotal=[Math.round(n*0.4),n-Math.round(n*0.4)];
+  for(var i=0;i<n;i++){
+    var x,y;
+    if(name==='moons'){
+      var top=i%2===0,mi=top?0:1;
+      var ang=Math.PI*(moonIdx[mi]++ +0.5+(rng()-0.5)*0.7)/Math.max(1,moonTotal[mi]);
+      if(top){x=Math.cos(ang)*0.62-0.31;y=Math.sin(ang)*0.62-0.155;}
+      else{x=0.31-Math.cos(ang)*0.62;y=0.155-Math.sin(ang)*0.62;}
+      x+=randn(rng)*0.04;y+=randn(rng)*0.04;
+    }else if(name==='rings'){
+      var inner=i%5<2,ri=inner?0:1;
+      var a=2*Math.PI*(ringIdx[ri]++ +0.5+(rng()-0.5)*0.7)/Math.max(1,ringTotal[ri]);
+      var rad=inner?0.34:0.84;
+      x=Math.cos(a)*rad+randn(rng)*0.03;y=Math.sin(a)*rad+randn(rng)*0.03;
+    }else if(name==='uniform'){
+      x=(rng()*2-1)*1.1;y=(rng()*2-1)*1.1;
+    }else{ // blobs
+      var centers=[[-0.58,0.52],[0.62,0.48],[0.02,-0.58],[-0.72,-0.42]];
+      var c=centers[i%3]; // 預設三團，與 k=3 對照
+      x=c[0]+randn(rng)*0.2;y=c[1]+randn(rng)*0.2;
+    }
+    pts.push({x:Math.max(-DOMAIN,Math.min(DOMAIN,x)),y:Math.max(-DOMAIN,Math.min(DOMAIN,y))});
+  }
+  return pts;
+}
+var DATASETS={blobs:'🫧 高斯團',moons:'🌙 雙月亮',rings:'⭕ 同心圓環',uniform:'🎲 均勻噪聲'};
+var MODES={kmeans:'🎯 k-means',dbscan:'🌌 DBSCAN',hier:'🌳 階層聚類'};
+
+function dist2(a,b){var dx=a.x-b.x,dy=a.y-b.y;return dx*dx+dy*dy;}
+
+/* ---------- k-means ---------- */
+function randomInit(data,k,rng){
+  var idx=data.map(function(_,i){return i;});
+  for(var i=idx.length-1;i>0;i--){var j=Math.floor(rng()*(i+1));var t=idx[i];idx[i]=idx[j];idx[j]=t;}
+  return idx.slice(0,k).map(function(i){return{x:data[i].x,y:data[i].y};});
+}
+function kmeansPlusPlus(data,k,rng){
+  if(!data.length)return[];
+  var centers=[data[Math.floor(rng()*data.length)]].map(function(p){return{x:p.x,y:p.y};});
+  while(centers.length<k){
+    var d2=data.map(function(p){return Math.min.apply(null,centers.map(function(c){return dist2(p,c);}));});
+    var sum=d2.reduce(function(a,b){return a+b;},0);
+    if(sum<=0){centers.push({x:data[0].x,y:data[0].y});continue;}
+    var r=rng()*sum,acc=0,pick=data.length-1;
+    for(var i=0;i<data.length;i++){acc+=d2[i];if(acc>=r){pick=i;break;}}
+    centers.push({x:data[pick].x,y:data[pick].y});
+  }
+  return centers;
+}
+function assignPoints(data,centroids){
+  return data.map(function(p){
+    var best=0,bd=Infinity;
+    centroids.forEach(function(c,k){var d=dist2(p,c);if(d<bd){bd=d;best=k;}});
+    return best;
+  });
+}
+function inertiaOf(data,centroids,assignments){
+  assignments=assignments||assignPoints(data,centroids);
+  return data.reduce(function(s,p,i){return s+dist2(p,centroids[assignments[i]]);},0);
+}
+function updateCentroids(data,centroids,assignments){
+  var k=centroids.length,sx=new Array(k).fill(0),sy=new Array(k).fill(0),cnt=new Array(k).fill(0);
+  data.forEach(function(p,i){var a=assignments[i];sx[a]+=p.x;sy[a]+=p.y;cnt[a]++;});
+  return centroids.map(function(c,j){
+    if(cnt[j]>0)return{x:sx[j]/cnt[j],y:sy[j]/cnt[j]};
+    // 空群：移到離自己中心最遠的點（常見修復法）
+    var far=0,fd=-1;
+    data.forEach(function(p,i){var d=dist2(p,centroids[assignments[i]]);if(d>fd){fd=d;far=i;}});
+    return data.length?{x:data[far].x,y:data[far].y}:{x:c.x,y:c.y};
+  });
+}
+/* Lloyd 一步：指派 -> 更新中心；回傳新中心、指派、更新前 inertia、中心位移 */
+function kmeansStep(data,centroids){
+  var assignments=assignPoints(data,centroids);
+  var inertia=inertiaOf(data,centroids,assignments);
+  var next=updateCentroids(data,centroids,assignments);
+  var shift=Math.max.apply(null,next.map(function(c,j){return Math.sqrt(dist2(c,centroids[j]));}).concat([0]));
+  return{centroids:next,assignments:assignments,inertia:inertia,shift:shift};
+}
+function runKmeans(data,k,opts){
+  opts=opts||{};var rng=mulberry32(opts.seed==null?7:opts.seed);
+  var centroids=opts.initCentroids?opts.initCentroids.map(function(c){return{x:c.x,y:c.y};})
+    :(opts.init==='random'?randomInit(data,k,rng):kmeansPlusPlus(data,k,rng));
+  var history=[],assignments=assignPoints(data,centroids),converged=false,iter=0;
+  var maxIter=opts.maxIter||100;
+  history.push(inertiaOf(data,centroids,assignments));
+  for(iter=1;iter<=maxIter;iter++){
+    var step=kmeansStep(data,centroids);
+    centroids=step.centroids;
+    var newAssign=assignPoints(data,centroids);
+    history.push(inertiaOf(data,centroids,newAssign));
+    var same=newAssign.every(function(a,i){return a===assignments[i];});
+    assignments=newAssign;
+    if(same||step.shift<1e-10){converged=true;break;}
+  }
+  return{centroids:centroids,assignments:assignments,inertia:history[history.length-1],
+    history:history,iterations:iter,converged:converged};
+}
+function elbow(data,maxK,seed){
+  var out=[];
+  for(var k=1;k<=maxK;k++)out.push({k:k,inertia:runKmeans(data,k,{seed:(seed||7)+k}).inertia});
+  return out;
+}
+
+/* ---------- DBSCAN ---------- */
+function dbscan(data,eps,minPts){
+  var n=data.length,labels=new Array(n).fill(undefined),types=new Array(n).fill('noise'),order=[];
+  var neighbors=data.map(function(p){
+    var list=[];for(var j=0;j<n;j++)if(Math.sqrt(dist2(p,data[j]))<=eps)list.push(j);
+    return list;
+  });
+  neighbors.forEach(function(nb,i){if(nb.length>=minPts)types[i]='core';});
+  var cluster=0;
+  for(var i=0;i<n;i++){
+    if(labels[i]!==undefined)continue;
+    if(types[i]!=='core'){labels[i]=-1;order.push(i);continue;}
+    labels[i]=cluster;order.push(i);
+    var queue=neighbors[i].slice();
+    while(queue.length){
+      var j=queue.shift();
+      if(labels[j]===-1){labels[j]=cluster;if(types[j]!=='core')types[j]='border';order.push(j);}
+      if(labels[j]!==undefined)continue;
+      labels[j]=cluster;order.push(j);
+      if(types[j]==='core'){
+        neighbors[j].forEach(function(m){if(labels[m]===undefined||labels[m]===-1)queue.push(m);});
+      }else types[j]='border';
+    }
+    cluster++;
+  }
+  // 邊界點標記修正：被歸入群但非核心者即 border
+  for(var m=0;m<n;m++){
+    if(labels[m]>=0&&types[m]!=='core')types[m]='border';
+    if(labels[m]<0)types[m]='noise';
+  }
+  return{labels:labels,types:types,nClusters:cluster,order:order,
+    noiseCount:labels.filter(function(l){return l<0;}).length,
+    coreCount:types.filter(function(t){return t==='core';}).length};
+}
+
+/* ---------- 階層聚類（凝聚式） ---------- */
+function linkageDistance(data,A,B,linkage){
+  if(linkage==='ward'){
+    var ca={x:0,y:0},cb={x:0,y:0};
+    A.forEach(function(i){ca.x+=data[i].x;ca.y+=data[i].y;});
+    B.forEach(function(i){cb.x+=data[i].x;cb.y+=data[i].y;});
+    ca.x/=A.length;ca.y/=A.length;cb.x/=B.length;cb.y/=B.length;
+    return Math.sqrt(2*A.length*B.length/(A.length+B.length))*Math.sqrt(dist2(ca,cb));
+  }
+  var best=linkage==='single'?Infinity:-Infinity,sum=0,cnt=0;
+  A.forEach(function(i){B.forEach(function(j){
+    var d=Math.sqrt(dist2(data[i],data[j]));sum+=d;cnt++;
+    if(linkage==='single')best=Math.min(best,d);
+    else if(linkage==='complete')best=Math.max(best,d);
+  });});
+  return linkage==='average'?sum/cnt:best;
+}
+function hierarchical(data,linkage){
+  linkage=linkage||'ward';
+  var n=data.length;
+  var clusters=data.map(function(_,i){return{id:i,members:[i],height:0,left:null,right:null,leaf:i};});
+  var merges=[],nextId=n;
+  var active=clusters.slice();
+  while(active.length>1){
+    var bi=0,bj=1,bd=Infinity;
+    for(var i=0;i<active.length;i++)for(var j=i+1;j<active.length;j++){
+      var d=linkageDistance(data,active[i].members,active[j].members,linkage);
+      if(d<bd){bd=d;bi=i;bj=j;}
+    }
+    var A=active[bi],B=active[bj];
+    var node={id:nextId++,members:A.members.concat(B.members),height:bd,left:A,right:B,leaf:-1};
+    merges.push({a:A.id,b:B.id,id:node.id,height:bd,size:node.members.length,members:node.members.slice()});
+    active=active.filter(function(_,idx){return idx!==bi&&idx!==bj;});
+    active.push(node);
+  }
+  return{merges:merges,root:active[0]||null,n:n,linkage:linkage,
+    maxHeight:merges.length?merges[merges.length-1].height:0};
+}
+/* 以切割高度或合併步數，用 union-find 回放合併得到標籤 */
+function labelsFromMerges(n,merges,shouldApply){
+  var parent=Array.from({length:n},function(_,i){return i;});
+  var find=function(a){while(parent[a]!==a){parent[a]=parent[parent[a]];a=parent[a];}return a;};
+  merges.forEach(function(m,idx){
+    if(!shouldApply(m,idx))return;
+    var root=find(m.members[0]);
+    m.members.forEach(function(i){parent[find(i)]=root;});
+  });
+  var map={},labels=[],next=0;
+  for(var i=0;i<n;i++){var r=find(i);if(!(r in map))map[r]=next++;labels.push(map[r]);}
+  return{labels:labels,nClusters:next};
+}
+function cutTree(hier,height){
+  return labelsFromMerges(hier.n,hier.merges,function(m){return m.height<=height;});
+}
+function clustersAtStep(hier,step){
+  return labelsFromMerges(hier.n,hier.merges,function(m,idx){return idx<step;});
+}
+function leafOrder(root){
+  if(!root)return[];
+  if(root.leaf>=0)return[root.leaf];
+  return leafOrder(root.left).concat(leafOrder(root.right));
+}
+
+/* ---------- UI 狀態 ---------- */
+var state={data:generateDataset('blobs',180,42),dataset:'blobs',mode:'kmeans',n:180,seed:42,
+  km:{k:3,init:'kmeans++',centroids:null,assignments:[],history:[],iter:0,converged:false,elbow:null},
+  db:{eps:0.22,minPts:5,result:null,reveal:Infinity},
+  hier:{linkage:'ward',result:null,subset:[],cutRatio:0.4,step:0,useStep:false}};
+function resetKmeans(){
+  var rng=mulberry32(state.seed+state.km.k);
+  state.km.centroids=state.data.length?(state.km.init==='random'?randomInit(state.data,state.km.k,rng):kmeansPlusPlus(state.data,state.km.k,rng)):[];
+  state.km.assignments=assignPoints(state.data,state.km.centroids);
+  state.km.history=state.data.length?[inertiaOf(state.data,state.km.centroids,state.km.assignments)]:[];
+  state.km.iter=0;state.km.converged=false;
+}
+function stepKmeans(){
+  if(!state.data.length||state.km.converged)return;
+  var step=kmeansStep(state.data,state.km.centroids);
+  state.km.centroids=step.centroids;state.km.iter++;
+  var newAssign=assignPoints(state.data,state.km.centroids);
+  var same=newAssign.every(function(a,i){return a===state.km.assignments[i];});
+  state.km.assignments=newAssign;
+  state.km.history.push(inertiaOf(state.data,state.km.centroids,newAssign));
+  if(same||step.shift<1e-10)state.km.converged=true;
+  render();
+}
+function runDb(){state.db.result=dbscan(state.data,state.db.eps,state.db.minPts);state.db.reveal=Infinity;render();}
+function hierSubset(data,max){
+  max=max||56;if(data.length<=max)return data.map(function(_,i){return i;});
+  var out=[];for(var i=0;i<max;i++)out.push(Math.floor(i*data.length/max));
+  return out;
+}
+function runHier(){
+  state.hier.subset=hierSubset(state.data,56);
+  var sub=state.hier.subset.map(function(i){return state.data[i];});
+  state.hier.result=hierarchical(sub,state.hier.linkage);
+  state.hier.step=0;state.hier.useStep=false;
+  render();
+}
+function currentLabels(){
+  if(state.mode==='kmeans')return{labels:state.km.assignments,nClusters:state.km.k};
+  if(state.mode==='dbscan'){
+    if(!state.db.result)return{labels:state.data.map(function(){return-1;}),nClusters:0};
+    var seen=new Set(state.db.result.order.slice(0,state.db.reveal));
+    return{labels:state.db.result.labels.map(function(l,i){return seen.has(i)?l:-2;}),nClusters:state.db.result.nClusters};
+  }
+  var h=state.hier;
+  if(!h.result)return{labels:state.data.map(function(){return 0;}),nClusters:1};
+  var cut=h.useStep?clustersAtStep(h.result,h.step):cutTree(h.result,h.cutRatio*h.result.maxHeight);
+  // 全體點以最近抽樣點的群上色
+  var labels=state.data.map(function(p){
+    var best=0,bd=Infinity;
+    h.subset.forEach(function(di,si){var d=dist2(p,state.data[di]);if(d<bd){bd=d;best=si;}});
+    return cut.labels[best];
+  });
+  return{labels:labels,nClusters:cut.nClusters};
+}
+function ctxOf(id){try{var c=document.getElementById(id);return c?c.getContext('2d'):null;}catch(e){return null;}}
+function toPx(v,size){return (v+DOMAIN)/(2*DOMAIN)*size;}
+function render(){
+  var ctx=ctxOf('board'),size=720,cur=currentLabels();
+  if(ctx){
+    ctx.clearRect(0,0,size,size);
+    ctx.strokeStyle='rgba(255,255,255,.15)';
+    ctx.beginPath();ctx.moveTo(size/2,0);ctx.lineTo(size/2,size);ctx.moveTo(0,size/2);ctx.lineTo(size,size/2);ctx.stroke();
+    if(state.mode==='dbscan'&&state.db.result){
+      // eps 鄰域示意（核心點畫淡圈，數量多時只畫前 120 個避免糊成一片）
+      ctx.strokeStyle='rgba(179,136,255,.18)';
+      var shown=0,seen=new Set(state.db.result.order.slice(0,state.db.reveal));
+      state.data.forEach(function(p,i){
+        if(state.db.result.types[i]==='core'&&seen.has(i)&&shown<120){
+          shown++;ctx.beginPath();ctx.arc(toPx(p.x,size),size-toPx(p.y,size),state.db.eps/(2*DOMAIN)*size,0,2*Math.PI);ctx.stroke();
+        }
+      });
+    }
+    state.data.forEach(function(p,i){
+      var x=toPx(p.x,size),y=size-toPx(p.y,size),lab=cur.labels[i];
+      if(state.mode==='dbscan'&&state.db.result){
+        var type=state.db.result.types[i];
+        if(lab===-2){ctx.fillStyle='#555';ctx.beginPath();ctx.arc(x,y,4,0,2*Math.PI);ctx.fill();return;}
+        if(type==='noise'||lab<0){
+          ctx.strokeStyle='#9a97ad';ctx.lineWidth=2;
+          ctx.beginPath();ctx.moveTo(x-6,y-6);ctx.lineTo(x+6,y+6);ctx.moveTo(x+6,y-6);ctx.lineTo(x-6,y+6);ctx.stroke();return;
+        }
+        ctx.beginPath();ctx.arc(x,y,type==='core'?7:8,0,2*Math.PI);
+        if(type==='core'){ctx.fillStyle=COLORS[lab%COLORS.length];ctx.fill();}
+        ctx.strokeStyle=COLORS[lab%COLORS.length];ctx.lineWidth=2.4;ctx.stroke();
+        return;
+      }
+      ctx.beginPath();ctx.arc(x,y,6,0,2*Math.PI);
+      ctx.fillStyle=lab>=0?COLORS[lab%COLORS.length]:'#888';ctx.fill();
+      ctx.strokeStyle='#0b0916';ctx.lineWidth=1.4;ctx.stroke();
+    });
+    if(state.mode==='kmeans'&&state.km.centroids){
+      state.km.centroids.forEach(function(c,k){
+        var x=toPx(c.x,size),y=size-toPx(c.y,size);
+        ctx.strokeStyle='#fff';ctx.lineWidth=4;
+        ctx.beginPath();ctx.moveTo(x-12,y-12);ctx.lineTo(x+12,y+12);ctx.moveTo(x+12,y-12);ctx.lineTo(x-12,y+12);ctx.stroke();
+        ctx.strokeStyle=COLORS[k%COLORS.length];ctx.lineWidth=2.4;
+        ctx.beginPath();ctx.moveTo(x-12,y-12);ctx.lineTo(x+12,y+12);ctx.moveTo(x+12,y-12);ctx.lineTo(x-12,y+12);ctx.stroke();
+      });
+    }
+  }
+  renderStats(cur);drawChart();drawDendro();
+}
+function renderStats(cur){
+  var el=function(id){return document.getElementById(id);};
+  if(!el('stN'))return;
+  el('stN').textContent=state.data.length;
+  el('stClusters').textContent=cur.nClusters;
+  if(state.mode==='kmeans'){
+    el('stMetricLabel').textContent='inertia（群內平方距離和）';
+    el('stMetric').textContent=state.km.history.length?state.km.history[state.km.history.length-1].toFixed(2):'–';
+    el('stStep').textContent='第 '+state.km.iter+' 次迭代'+(state.km.converged?'（已收斂）':'');
+  }else if(state.mode==='dbscan'&&state.db.result){
+    el('stMetricLabel').textContent='噪聲點 / 核心點';
+    el('stMetric').textContent=state.db.result.noiseCount+' / '+state.db.result.coreCount;
+    el('stStep').textContent=state.db.reveal===Infinity?'已完成':'已揭露 '+Math.min(state.db.reveal,state.data.length)+' / '+state.data.length;
+  }else if(state.mode==='hier'&&state.hier.result){
+    el('stMetricLabel').textContent='切割高度 / 最大合併高度';
+    el('stMetric').textContent=(state.hier.cutRatio*state.hier.result.maxHeight).toFixed(2)+' / '+state.hier.result.maxHeight.toFixed(2);
+    el('stStep').textContent=state.hier.useStep?('合併 '+state.hier.step+' / '+state.hier.result.merges.length):'依切割高度分群';
+    var vc=el('vCut');if(vc)vc.textContent=(state.hier.cutRatio*state.hier.result.maxHeight).toFixed(2);
+    var vm=el('vMerge');if(vm)vm.textContent=state.hier.step+' / '+state.hier.result.merges.length;
+    var rm=el('rngMerge');if(rm)rm.max=state.hier.result.merges.length;
+  }
+}
+function drawChart(){
+  var ctx=ctxOf('chart');if(!ctx||state.mode!=='kmeans')return;
+  var W=960,H=400,pad=46;
+  ctx.clearRect(0,0,W,H);ctx.font='22px sans-serif';
+  var hist=state.km.history;
+  ctx.fillStyle='#aaa6c9';ctx.fillText('inertia 隨迭代下降',pad,30);
+  if(hist.length){
+    var maxV=Math.max.apply(null,hist)*1.05||1,halfW=(W-2*pad)/2;
+    ctx.strokeStyle='#b388ff';ctx.lineWidth=3;ctx.beginPath();
+    hist.forEach(function(v,i){
+      var x=pad+halfW*(hist.length===1?0:i/(hist.length-1)),y=pad+(H-2*pad)*(1-v/maxV);
+      i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+      ctx.fillStyle='#fff';ctx.fillRect(x-3,y-3,6,6);
+    });
+    ctx.stroke();
+    ctx.fillStyle='#aaa6c9';ctx.fillText(hist[hist.length-1].toFixed(1),pad,H-12);
+  }
+  if(state.km.elbow){
+    var el2=state.km.elbow,maxE=el2[0].inertia||1,x0=W/2+20,halfW2=W/2-pad-20;
+    ctx.fillStyle='#aaa6c9';ctx.fillText('Elbow：inertia vs k',x0,30);
+    ctx.strokeStyle='#69db7c';ctx.lineWidth=3;ctx.beginPath();
+    el2.forEach(function(e,i){
+      var x=x0+halfW2*i/(el2.length-1),y=pad+(H-2*pad)*(1-e.inertia/maxE);
+      i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+      ctx.fillStyle='#fff';ctx.fillRect(x-3,y-3,6,6);
+      ctx.fillStyle='#aaa6c9';ctx.fillText(String(e.k),x-6,H-12);
+    });
+    ctx.stroke();
+  }
+}
+function drawDendro(){
+  var ctx=ctxOf('dendro');if(!ctx||state.mode!=='hier'||!state.hier.result)return;
+  var W=960,H=600,pad=44,h=state.hier.result,order=leafOrder(h.root);
+  var pos={};order.forEach(function(leaf,i){pos[leaf]=pad+(W-2*pad)*(order.length===1?0.5:i/(order.length-1));});
+  var maxH=h.maxHeight||1;
+  var yOf=function(height){return H-pad-(H-2*pad)*(height/maxH);};
+  ctx.clearRect(0,0,W,H);
+  var cut=state.hier.useStep?null:state.hier.cutRatio*h.maxHeight;
+  var labels=cutTree(h,cut==null?Infinity:cut).labels;
+  function draw(node){
+    if(node.leaf>=0){
+      ctx.fillStyle=COLORS[labels[node.leaf]%COLORS.length];
+      ctx.beginPath();ctx.arc(pos[node.leaf],yOf(0),5,0,2*Math.PI);ctx.fill();
+      return pos[node.leaf];
+    }
+    var xl=draw(node.left),xr=draw(node.right),y=yOf(node.height);
+    ctx.strokeStyle=cut!=null&&node.height<=cut?'#b388ff':'#6f6a99';ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.moveTo(xl,yOf(node.left.height));ctx.lineTo(xl,y);ctx.lineTo(xr,y);ctx.lineTo(xr,yOf(node.right.height));
+    ctx.stroke();
+    return (xl+xr)/2;
+  }
+  if(h.root)draw(h.root);
+  if(cut!=null){
+    ctx.strokeStyle='#ffd43b';ctx.lineWidth=2.4;ctx.setLineDash([8,6]);
+    ctx.beginPath();ctx.moveTo(pad,yOf(cut));ctx.lineTo(W-pad,yOf(cut));ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle='#ffd43b';ctx.font='22px sans-serif';ctx.fillText('切割高度 '+cut.toFixed(2),pad+6,yOf(cut)-8);
+  }
+}
+var timer=null;
+function stopPlay(){if(timer){clearInterval(timer);timer=null;var b=document.getElementById('btnKmPlay');if(b)b.textContent='▶ 播放';}}
+function resetAll(){stopPlay();resetKmeans();state.db.result=null;state.hier.result=null;
+  if(state.mode==='dbscan')runDb();else if(state.mode==='hier')runHier();else render();}
+function setDataset(name){state.dataset=name;state.data=generateDataset(name,state.n,state.seed);resetAll();}
+function setMode(mode){
+  state.mode=mode;stopPlay();
+  ['kmeans','dbscan','hier'].forEach(function(m){
+    var p=document.getElementById('panel-'+m);if(p)p.classList.toggle('hidden',m!==mode);
+  });
+  document.querySelectorAll('#modeRow button').forEach(function(b){b.classList.toggle('on',b.dataset.mode===mode);});
+  if(mode==='dbscan'&&!state.db.result)runDb();
+  else if(mode==='hier'&&!state.hier.result)runHier();
+  else render();
+}
+function initUI(){
+  var modeRow=document.getElementById('modeRow');if(!modeRow)return;
+  Object.keys(MODES).forEach(function(k){
+    var b=document.createElement('button');b.textContent=MODES[k];b.dataset.mode=k;
+    if(k===state.mode)b.className='on';
+    b.onclick=function(){setMode(k);};modeRow.appendChild(b);
+  });
+  var dsRow=document.getElementById('dsRow');
+  Object.keys(DATASETS).forEach(function(k){
+    var b=document.createElement('button');b.textContent=DATASETS[k];b.dataset.ds=k;
+    if(k===state.dataset)b.className='on';
+    b.onclick=function(){dsRow.querySelectorAll('button').forEach(function(x){x.classList.toggle('on',x.dataset.ds===k);});setDataset(k);};
+    dsRow.appendChild(b);
+  });
+  document.getElementById('rngN').oninput=function(e){state.n=+e.target.value;document.getElementById('vN').textContent=state.n;};
+  document.getElementById('rngN').onchange=function(){setDataset(state.dataset);};
+  document.getElementById('btnRegen').onclick=function(){state.seed=(state.seed*1103515245+12345)>>>0;setDataset(state.dataset);};
+  document.getElementById('btnClear').onclick=function(){state.data=[];resetAll();};
+  var board=document.getElementById('board'),drawing=false,last=null;
+  function pos(e){
+    var r=board.getBoundingClientRect();
+    return{x:-DOMAIN+2*DOMAIN*(e.clientX-r.left)/r.width,y:DOMAIN-2*DOMAIN*(e.clientY-r.top)/r.height};
+  }
+  function add(e){
+    var p=pos(e);
+    if(last&&Math.hypot(p.x-last.x,p.y-last.y)<0.05)return;
+    last=p;
+    if(state.data.length<600)state.data.push({x:Math.max(-DOMAIN,Math.min(DOMAIN,p.x)),y:Math.max(-DOMAIN,Math.min(DOMAIN,p.y))});
+    resetAll();
+  }
+  board.addEventListener('pointerdown',function(e){drawing=true;last=null;add(e);});
+  board.addEventListener('pointermove',function(e){if(drawing)add(e);});
+  board.addEventListener('pointerup',function(){drawing=false;last=null;});
+  // k-means controls
+  document.getElementById('rngK').oninput=function(e){state.km.k=+e.target.value;document.getElementById('vK').textContent=state.km.k;resetKmeans();render();};
+  document.getElementById('selInit').onchange=function(e){state.km.init=e.target.value;resetKmeans();render();};
+  document.getElementById('btnKmReset').onclick=function(){state.seed=(state.seed*1103515245+12345)>>>0;resetKmeans();render();};
+  document.getElementById('btnKmStep').onclick=stepKmeans;
+  document.getElementById('btnKmRun').onclick=function(){var guard=0;while(!state.km.converged&&guard++<100)stepKmeans();};
+  document.getElementById('btnKmPlay').onclick=function(e){
+    if(timer){stopPlay();return;}
+    if(state.km.converged)resetKmeans();
+    e.target.textContent='⏸ 暫停';
+    timer=setInterval(function(){stepKmeans();if(state.km.converged)stopPlay();},450);
+  };
+  document.getElementById('btnElbow').onclick=function(){state.km.elbow=elbow(state.data,8,state.seed);render();};
+  // dbscan controls
+  document.getElementById('rngEps').oninput=function(e){state.db.eps=+e.target.value;document.getElementById('vEps').textContent=state.db.eps.toFixed(2);runDb();};
+  document.getElementById('rngMinPts').oninput=function(e){state.db.minPts=+e.target.value;document.getElementById('vMinPts').textContent=state.db.minPts;runDb();};
+  document.getElementById('btnDbRun').onclick=runDb;
+  document.getElementById('btnDbStep').onclick=function(){
+    if(!state.db.result||state.db.reveal===Infinity){state.db.result=dbscan(state.data,state.db.eps,state.db.minPts);state.db.reveal=0;}
+    state.db.reveal=Math.min(state.data.length,state.db.reveal+Math.max(1,Math.round(state.data.length/25)));
+    if(state.db.reveal>=state.data.length)state.db.reveal=Infinity;
+    render();
+  };
+  document.getElementById('btnDbPlay').onclick=function(){
+    stopPlay();state.db.result=dbscan(state.data,state.db.eps,state.db.minPts);state.db.reveal=0;render();
+    timer=setInterval(function(){
+      state.db.reveal+=Math.max(1,Math.round(state.data.length/30));
+      if(state.db.reveal>=state.data.length){state.db.reveal=Infinity;stopPlay();}
+      render();
+    },90);
+  };
+  // hier controls
+  document.getElementById('selLink').onchange=function(e){state.hier.linkage=e.target.value;runHier();};
+  document.getElementById('btnHierRun').onclick=runHier;
+  document.getElementById('rngCut').oninput=function(e){state.hier.cutRatio=+e.target.value/100;state.hier.useStep=false;render();};
+  document.getElementById('rngMerge').oninput=function(e){state.hier.step=+e.target.value;state.hier.useStep=true;render();};
+  document.getElementById('btnHierPlay').onclick=function(){
+    stopPlay();if(!state.hier.result)runHier();
+    state.hier.useStep=true;state.hier.step=0;render();
+    timer=setInterval(function(){
+      state.hier.step++;
+      var rm=document.getElementById('rngMerge');if(rm)rm.value=state.hier.step;
+      if(state.hier.step>=state.hier.result.merges.length)stopPlay();
+      render();
+    },160);
+  };
+  resetKmeans();render();
+}
+if(document.getElementById('modeRow'))initUI();else document.addEventListener('DOMContentLoaded',initUI);
+
+window.__app={mulberry32:mulberry32,randn:randn,DATASETS:DATASETS,MODES:MODES,generateDataset:generateDataset,
+  dist2:dist2,randomInit:randomInit,kmeansPlusPlus:kmeansPlusPlus,assignPoints:assignPoints,
+  inertiaOf:inertiaOf,updateCentroids:updateCentroids,kmeansStep:kmeansStep,runKmeans:runKmeans,elbow:elbow,
+  dbscan:dbscan,linkageDistance:linkageDistance,hierarchical:hierarchical,cutTree:cutTree,
+  clustersAtStep:clustersAtStep,leafOrder:leafOrder,hierSubset:hierSubset,
+  state:state,resetKmeans:resetKmeans,stepKmeans:stepKmeans,runDb:runDb,runHier:runHier,
+  setDataset:setDataset,setMode:setMode,render:render,currentLabels:currentLabels};
+</script>
+</body>
+</html>
